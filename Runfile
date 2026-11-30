@@ -1,0 +1,58 @@
+%% Runfile for PPB model for PHA production and degradation
+%-------------------------------------------------------------------------
+% 30-11-2026 Authors: Gabriel Capson-Tojo (gabriel.capson-tojo@inrae.fr);
+% Luís Díaz Allegue (Luis.DiazAllegue@uantwerpen.be)
+%-------------------------------------------------------------------------
+
+clear all; clc
+
+%% Run ode solver
+data = csvread('dynamic_Influent_PPB_PHA.csv'); 
+data_t0 = csvread('initial_data_PPB_PHA.csv');
+tu = data(:,1); % Time (t) to which raw input (u) is mapped
+%----------------------------------------------
+%% Assign variable names to influent data%
+
+Vliq = 0.120; % (L)
+Vgas = 0.040;
+
+% Order in input file: Time (:,1),...
+SIC = data(:,2);
+SAc = data(:,3);
+SPro = data(:,4);
+SBu = data(:,5);
+SH2 = data(:,6);
+SIN = data(:,7);
+SIP = data(:,8);
+XPB = data(:,9);
+XPHB = data(:,10);
+XG = data(:,11);
+XC = data(:,12);
+H2_gas = data(:,13);
+CO2_gas = data(:,14);
+SHCO3_ = data(:,15);
+SNH3 = data(:,16);
+SH2PO4_ = data(:,17);
+SAc_ = data(:,18);
+SPro_ = data(:,19);
+SBu_ = data(:,20);
+
+% Flowrates and environmental conditions
+Qin = data(:,21); % L/d
+T = data(:,22);   % C
+I = data(:,23);   % W/m2
+
+% Order of vars in model (u); %Qin = u(20)
+feed = [SIC, SAc, SPro, SBu, SH2, SIN, SIP, XPB, XPHB, XG, XC,...
+    H2_gas, CO2_gas, SHCO3_, SNH3, SH2PO4_, SAc_, SPro_, SBu_, Qin, T, I];
+
+% Duration of experiment/simulation (d)
+tvec = [0 2.1]; 
+
+%% Run ode solver
+options = odeset('RelTol',4e-9,'AbsTol',4e-9);
+
+%solve ODE
+tic
+[t,y]=ode15s(@(t,y)PPB_PHA_VFAs(t,y,tu,feed,Vliq,Vgas),tvec,data_t0(1,1:19),options);
+toc
