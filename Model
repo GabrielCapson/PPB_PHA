@@ -1,0 +1,295 @@
+%% PPB model for PHA production and degradation
+%-------------------------------------------------------------------------
+% 30-11-2026 Authors: Gabriel Capson-Tojo (gabriel.capson-tojo@inrae.fr);
+% Luís Díaz Allegue (Luis.DiazAllegue@uantwerpen.be)
+%-------------------------------------------------------------------------
+
+%% Function (biochemical model)
+
+function dydt = PPB_PHA_VFAs(t,y,tu,u,Vliq,Vgas)
+% Organise the input so that it can handle the time steppin
+% via interpolation of flowrates according to time steps
+    u = interp1(tu,u,t);
+
+%%  State variables
+
+    % Soluble Components
+    SIC = y(1);            % molHCO3-C/L
+    SAc = y(2);            % mgCOD/L
+    SPro = y(3);           % mgCOD/L
+    SBu = y(4);            % mgCOD/L
+    SH2 = y(5);            % mgCOD/L
+    SIN = y(6);            % mgNH3-N/L
+    SIP = y(7);            % mgPO4-P/L
+    % Particulate Components
+    XPB = y(8);            % mgCOD/L
+    XPHB = y(9);           % mgCOD/L
+    XG = y(10);            % mgCOD/L
+    XC = y(11);            % mgCOD/L
+    % Gas
+    H2_gas = y(12);        % mol H2/L
+    CO2_gas = y(13);       % mol C/L
+    % pH
+    SHCO3_ = y(14);        % mol C/L
+    SNH3 = y(15);          % mg N/L
+    SH2PO4_ = y(16);       % mg P/L
+    SAc_ = y(17);          % mgCOD/L
+    SPro_ = y(18);         % mgCOD/L    
+    SBu_ = y(19);          % mgCOD/L
+    
+%%  Parameters
+% Stoichiometry      
+    % Heterotrophic uptake of VFAs
+    Y_PB_het = 1;                           % mgCOD/mgCOD
+    Y_PHB_het = 1;                          % mgCOD/mgCOD
+    Y_gly_het = 1;                          % mgCOD/mgCOD
+    Y_gly_PHB = 0.3111;                     % mgCOD/mgCOD ; 0.8889
+    Y_H2_PHB = 1-Y_gly_PHB;                 % mgCOD/mgCOD
+    
+% Kinetic parameters
+    % Specific uptake rates (Monod) and 1st order rates
+    kM_PB_Ac = 3.5042;                       % d-1 (cal) 2.7922 high; 3.5042 low
+    kM_PHB_Ac = 16.1563;                       % d-1 (cal) 6.8013 high; 16.1563 low
+    kM_PB_Pro = 3.8776;                      % d-1 (cal) 4.4548 high; 3.8776 low
+    kM_PHB_Pro = 17.1533;                      % d-1 (cal) 4.4427 high; 17.1533 low
+    kM_PB_Bu = 3.0989;                       % d-1 (cal) 4.9955 high; 3.0989 low
+    kM_PHB_Bu = 13.9581;                       % d-1 (cal) 6.5443 high; 13.9581 low
+    kM_Gly_Ac = 0.21219;                    % d-1 (cal) 0.26041 high; 0.21219 low
+    kM_Gly_Pro = 0.16241;                   % d-1 (cal) 0.005002 high; 0.16241 low
+    kM_Gly_Bu = 0.68563;                    % d-1 (cal) 0.42018 high; 0.68563 low
+    kM_PHB_hyd = 1.265;                     % d-1 (cal) 
+    kDEC_PB = 0.09;                        % d-1 (PAnM)
+  
+    % Half saturation constants 
+    K_Ac = 8;                           % mg COD/L (own; 10 ePAnM) 7.165
+    K_Ac_PHB = K_Ac;                    % mg COD/L 
+    K_Ac_Gly = K_Ac;                    % mg COD/L 
+    K_Pro = 7.165;                      % mg COD/L (own; 10 ePAnM) 
+    K_Pro_PHB = K_Pro;                  % mg COD/L 
+    K_Pro_Gly = K_Pro;                  % mg COD/L 
+    K_Bu = 7.165;                       % mg COD/L (own; 10 ePAnM) 
+    K_Bu_PHB = K_Bu;                    % mg COD/L 
+    K_Bu_Gly = K_Bu;                    % mg COD/L 
+    K_PHB_hyd = 0.2;                    % mg PHB/mg PB
+    K_f_PHB_max = 0.01;                 % mg PHB/mg PB
+    f_PHB_max = 0.7;                    % mg PHB/mg PB
+    K_S_PHB = 65.999;                   % mg COD/mg N
+    
+% Inhibition constants (no FAN, light, pH or DO for the moment; could be added as in ePAnM)
+    K_IN = 0.02;                        % mg NH3-N/L (PAnM)
+    K_IP = 0.081;                       % mg PO4-P/L (PAnM)
+    K_IN_PHB = 0.5;                     % mg NH3-N/L 
+    K_IN_Gly = K_IN;                    % mg NH3-N/L
+    K_IP_Gly = K_IP;                    % mg PO4-P/L
+    K_I_PHB_hyd = 12.698;                % mg NH3-N/L; 12.698 in low; 4.219 in high
+    
+% Irradiance Parameters
+    Light_IN = u(22);                % W/m2
+    NIR_frac = 1;                    % LED illumination
+    ka = 4.09*XPB^(-0.61);           % Capson-Tojo et al., 2022
+    Ltot = 0.058/2;                  % m (radius reactor; 2-sided illumination)
+    IZ = @(L) Light_IN*exp(-ka*L*XPB);     % W/m2  
+    Iave = 1/Ltot*integral(IZ,0,Ltot);     % Assuming symmetry
+    K_NIR_PB_hetero = 4.762;     % W/m2 (Capson-Tojo 2022; updated 2025)
+
+
+%% C, N, P contents and stoichiometric coefficients
+C_Ac = 0.00003125;             % mol C/mg COD
+C_Pro = 0.00002679;            % mol C/mg COD
+C_Bu = 0.00002381;             % mol C/mg COD
+C_PHB = 0.00002778;            % mol C/mg COD
+C_G = 0.00003125;              % mol C/mg COD
+C_X = 0.00002884;              % mol C/mg COD (assumed equal for XC)  
+N_X_PB = 0.109; % mg N/mg COD; Calculated 0.0487 in high COD, 0.109 in low; Calibrated ePaNM 0.0786; Before: 0.062
+P_X_PB = 0.011; % mg P/mg COD; Calculated 0.0077 in high, 0.011 in low; Calibrated ePaNM 0.0122
+
+% Stoichiometric coefficients C, N, P balances
+v1_1 = C_Ac-Y_PB_het*C_X;
+v1_2 = C_Pro-Y_PB_het*C_X;
+v1_3 = C_Bu-Y_PB_het*C_X;
+v1_4 = C_Ac-Y_PHB_het*C_PHB;
+v1_5 = C_Pro-Y_PHB_het*C_PHB;
+v1_6 = C_Bu-Y_PHB_het*C_PHB;
+v1_7 = C_Ac-Y_gly_het*C_G;
+v1_8 = C_Pro-Y_gly_het*C_G;
+v1_9 = C_Bu-Y_gly_het*C_G;
+v1_10 = C_PHB - Y_gly_PHB*C_G;
+v4_1 = -Y_PB_het*N_X_PB;
+v5_1 = -Y_PB_het*P_X_PB;
+v4_2 = -Y_PB_het*N_X_PB;
+v5_2 = -Y_PB_het*P_X_PB;
+v4_3 = -Y_PB_het*N_X_PB;
+v5_3 = -Y_PB_het*P_X_PB;
+       
+%% pH calculation
+      SCAT = 0.06;  % Metallic cations
+      SAN = 0.001; %0.00010; 0.0001; 0.1 Metallic anions
+%     % Acid-base rates
+      k_A_Bac = 1e8;  %ADM1; 1e10 according to STR
+      k_A_Bpro = 1e8;  %ADM1; 1e10 according to STR
+      k_A_Bbu = 1e8;  %ADM1; 1e10 according to STR
+      k_A_Bco2 = 1e8; %ADM1; 1e10 according to STR
+      k_A_BIP = 1e8;  %ADM1; 1e10 according to STR
+      k_A_BIN = 1e8;  %ADM1; 1e10 according to STR
+%     % Temperature correction
+      R = 0.08314;
+      T_base = 298.15;
+      T = 273.15+u(21);
+      factor = (1.0/T_base - 1.0/(T+273.15))/(100.0*R);
+%     Acid-base equilibrium constants
+      pK_w_base    = 14.0;
+      pK_a_ac_base = 4.76;
+      pK_a_pro_base = 4.87;
+      pK_a_bu_base = 4.83;
+      pK_a_co2_base= 6.35;
+      pK_a_IN_base = 9.25;
+      pK_a_IP_base = 7.21;
+      K_a_AC  = 10^(-pK_a_ac_base); %Not corrected for T
+      K_a_PRO  = 10^(-pK_a_pro_base); %Not corrected for T
+      K_a_BU  = 10^(-pK_a_bu_base); %Not corrected for T
+      K_a_CO2 = 10^(-pK_a_co2_base)*exp(7674*factor);
+      K_a_NH4 = 10^(-pK_a_IN_base)*exp(51965*factor); % Not corrected for ionic strength
+      K_a_H2PO4 = 10^(-pK_a_IP_base)*exp(30840*factor);
+      K_w = 10^(-pK_w_base)*exp(55900*factor);
+      % pH calculation
+      phi = SCAT + (SIN-SNH3)/14000 - SHCO3_ - SAc_/64254 -...
+          SPro_/(74.08*1.51*1000) - SBu_/(88.106*1.82*1000) -...
+          SH2PO4_/30973 - SAN;      
+      S_H_ion = -phi*0.5+0.5*sqrt(phi*phi+4.0*K_w);
+      %pHout = -log10(S_H_ion);
+       
+%% Temperature effect on rates:
+% CTMI
+T_min_pb = 8.41;                 % ePanM (Capson-Tojo 2023)
+T_max_pb = 52.0;                 % ePanM (Capson-Tojo 2023)
+T_opt_pb = 30.2;                 % ePanM (Capson-Tojo 2023)
+
+%% Gas transfer
+    % H2 
+    K_H_H2_base = 0.00078*0.9970; %(mol/L/bar)
+    kLa_H2 = 0.5; %d-1 (5 for Pro high; 0.5 others)
+    P_gas_H2 = H2_gas*R*T; %bar
+    K_H_H2 = K_H_H2_base*exp(530*((1/T)-(1/T_base)));
+    H2_sat = K_H_H2*P_gas_H2*16*1000;
+    % CO2
+    K_H_co2_base = 0.035/1.013; %(mol/L/bar)
+    kLa_CO2 = 0.5; %d-1 (5 for Pro high; 0.5 others)
+    P_gas_co2 = CO2_gas*R*T;
+    K_H_co2 = K_H_co2_base*exp(-19410.0*factor);
+    CO2_sat = K_H_co2*P_gas_co2;
+    % Gas production
+    P_atm = 1.013;
+    k_p = 5e4;
+    P_gas = P_gas_co2 + P_gas_H2;
+    q_gas = k_p*(P_gas - P_atm)*P_gas/P_atm;    
+    
+    %% Inhibition equations
+    % Inorg N limitation
+    I_INlim = SIN/(K_IN + SIN);
+    I_INPHB = SIN/(K_IN_PHB + SIN);
+    I_INGly = SIN/(K_IN_Gly + SIN);
+    % Inorg P limitation
+    I_IPlim = SIP/(K_IP + SIP);
+    I_IPGly = SIP/(K_IP_Gly + SIP);    
+    % Temperature corrections
+    I_T_PB = ((u(21)-T_max_pb)*((u(21)-T_min_pb)^2))/((T_opt_pb-T_min_pb)*...
+       ((T_opt_pb-T_min_pb)*(u(21)-T_opt_pb)-(T_opt_pb-T_max_pb)*...
+       (T_opt_pb+T_min_pb-2*u(21))));
+    % I_T_PB = 1;
+    % Light limitation
+    I_L_NIR = (NIR_frac*Iave)/(K_NIR_PB_hetero + (NIR_frac*Iave));
+    %I_L_NIR_hetero_diazo = 1;
+    % PHB contents and substrate competition
+    I_PHB_max = 1;
+    %(f_PHB_max - XPHB/XPB)/(K_f_PHB_max + (f_PHB_max - XPHB/XPB));
+    I_PHB_S_Ac = (SAc/SIN)/(K_S_PHB + SAc/SIN);
+    I_PHB_S_Pro = (SPro/SIN)/(K_S_PHB + SPro/SIN);
+    I_PHB_S_Bu = (SBu/SIN)/(K_S_PHB + SBu/SIN);
+    
+    % PHB contents 
+    I_INhyd = K_I_PHB_hyd /(K_I_PHB_hyd + SIN);
+    
+%%  % --------------------- RATE EQUATIONS ----------------------------
+   
+    % HETEROTROPHIC GROWTH OF PPB
+    r1 = kM_PB_Ac*(SAc/(K_Ac + SAc))*XPB...
+        *I_INlim*I_IPlim*I_T_PB*I_L_NIR;  
+    r2 = kM_PB_Pro*(SPro/(K_Pro + SPro))*XPB...
+        *I_INlim*I_IPlim*I_T_PB*I_L_NIR;   
+    r3 = kM_PB_Bu*(SBu/(K_Bu + SBu))*XPB...
+        *I_INlim*I_IPlim*I_T_PB*I_L_NIR;   
+    % HETEROTROPHIC PHB ACCUMULATION
+    r4 = kM_PHB_Ac*(SAc/(K_Ac_PHB + SAc))*XPB...
+        *I_INPHB*I_T_PB*I_L_NIR*I_PHB_max*I_PHB_S_Ac;  
+    r5 = kM_PHB_Pro*(SPro/(K_Pro_PHB + SPro))*XPB...
+        *I_INPHB*I_T_PB*I_L_NIR*I_PHB_max*I_PHB_S_Pro;  
+    r6 = kM_PHB_Bu*(SBu/(K_Bu_PHB + SBu))*XPB...
+        *I_INPHB*I_T_PB*I_L_NIR*I_PHB_max*I_PHB_S_Bu;  
+    % HETEROTROPHIC GLYCOGEN ACCUMULATION (linked to growth)
+    r7 = kM_Gly_Ac*(SAc/(K_Ac_Gly + SAc))*XPB...
+        *I_INGly*I_IPGly*I_T_PB*I_L_NIR;
+    r8 = kM_Gly_Pro*(SPro/(K_Pro_Gly + SPro))*XPB...
+        *I_INGly*I_IPGly*I_T_PB*I_L_NIR;
+    r9 = kM_Gly_Bu*(SBu/(K_Bu_Gly + SBu))*XPB...
+        *I_INGly*I_IPGly*I_T_PB*I_L_NIR;
+    % PHA HYDROLYSYS(H2 and GLYCOGEN production)
+    r10 = kM_PHB_hyd*((XPHB/XPB)/(K_PHB_hyd + (XPHB/XPB)))*XPB...
+        *I_INhyd;
+    % BIOMASS DECAY
+    r11 = kDEC_PB*XPB;
+    % H2 SUPPLY
+    rH2 = kLa_H2*(SH2-H2_sat);
+    % CO2 losses (Na2CO3 used as C source)
+    rCO2 = kLa_CO2*((SIC-SHCO3_)-CO2_sat);
+
+    %pH calculation
+    procA_Ac = k_A_Bac*(SAc_*(K_a_AC+S_H_ion)-K_a_AC*SAc);
+    procA_Pro = k_A_Bpro*(SPro_*(K_a_PRO+S_H_ion)-K_a_PRO*SPro);
+    procA_Bu = k_A_Bbu*(SBu_*(K_a_BU+S_H_ion)-K_a_PRO*SPro);
+    procA_C = k_A_Bco2*(SHCO3_*(K_a_CO2+S_H_ion)-K_a_CO2*SIC);
+    procA_N = k_A_BIN*(SNH3*(K_a_NH4+S_H_ion)-K_a_NH4*SIN);
+    procA_P = k_A_BIP*(SH2PO4_*(K_a_H2PO4+S_H_ion)-K_a_H2PO4*SIP);
+    
+    %% MASS BALANCE OVER STATE VARIABLES
+   
+    dydt(1) = u(20)/Vliq * (u(1)-SIC) + r1*v1_1 + r2*v1_2 + r1*v1_3...
+        + r4*v1_4 + r5*v1_5 + r6*v1_6 + r7*v1_7 + r8*v1_8 + r9*v1_9...
+        + r10*v1_10 - rCO2;                                                       % SIC
+    
+    dydt(2) = u(20)/Vliq * (u(2)-SAc) - r1 - r4 - r7;                             % SAc    
+    
+    dydt(3) = u(20)/Vliq * (u(3)-SH2) - r2 - r5 - r8;                             % SPro
+
+    dydt(4) = u(20)/Vliq * (u(4)-SH2) - r3 - r6 - r9;                             % SBu
+
+    dydt(5) = u(20)/Vliq * (u(5)-SH2) - rH2 + r10*Y_H2_PHB;                       % SH2
+          
+    dydt(6) = u(20)/Vliq * (u(6)-SIN) + r1*v4_1 + r2*v4_2 + r3*v4_3;              % SIN
+        
+    dydt(7) = u(20)/Vliq * (u(7)-SIP) + r1*v5_1 + r2*v5_2 + r3*v5_3;              % SIP
+    
+    dydt(8) = u(20)/Vliq * (u(8)-XPB) + r1*Y_PB_het + r2*Y_PB_het...
+        + r3*Y_PB_het- r11;                                                       % XPB
+    
+    dydt(9) = u(20)/Vliq * (u(9)-XPHB) + r4*Y_PHB_het + r5*Y_PHB_het...
+        + r6*Y_PHB_het- r10;                                                      % XPHB  
+    
+    dydt(10) = u(20)/Vliq * (u(10)-XG) + r7*Y_gly_het + r8*Y_gly_het...
+        + r9*Y_gly_het + r10*Y_gly_PHB;                                           % XGly      
+    
+    dydt(11) = u(20)/Vliq * (u(11)-XC) + r11;                                     % XC
+
+    dydt(12) = - H2_gas*q_gas/Vgas + rH2*Vliq/Vgas/1000/16;                       % H2g
+
+    dydt(13) = - CO2_gas*q_gas/Vgas + rCO2*Vliq/Vgas;                             % CO2g Potentially change Vgas for Vlliq*100
+        
+    dydt(14) = -procA_C;                                                          % SHCO3- 
+    dydt(15) = -procA_N;                                                          % SNH3 
+    dydt(16) = -procA_P;                                                          % SH2PO4_
+    dydt(17) = -procA_Ac;                                                         % SAc_
+    dydt(18) = -procA_Pro;                                                        % SPro_
+    dydt(19) = -procA_Bu;                                                         % SBu_
+    
+dydt = dydt';
+        
+end
